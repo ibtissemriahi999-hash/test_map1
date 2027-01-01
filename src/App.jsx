@@ -1,5 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import L from 'leaflet';
+import shp from 'shpjs';
+import * as XLSX from 'xlsx';
 import { MapContainer, TileLayer, GeoJSON, LayersControl, ZoomControl, useMap } from 'react-leaflet';
 import { Activity, CalendarDays, CircleHelp, Filter, Flower2, Layers3, Leaf, Map as MapIcon, MapPin, Menu, RefreshCw, Search, SlidersHorizontal, Trees, X, Download, AlertTriangle } from 'lucide-react';
 
@@ -32,13 +34,49 @@ const canonicalSpecies = value => {
 const splitSpecies = value => String(value ?? '').split(/[\\/;,]+/).map(v=>v.trim()).filter(Boolean);
 
 async function loadData() {
-  const response = await fetch(`${import.meta.env.BASE_URL}data/forest-data.json.gz.b64`);
-  if (!response.ok) throw new Error(`Impossible de charger les données (HTTP ${response.status}).`);
-  const encoded = (await response.text()).trim();
-  const binary = Uint8Array.from(atob(encoded), c=>c.charCodeAt(0));
-  if (!('DecompressionStream' in window)) throw new Error('Ce navigateur ne prend pas en charge la décompression des données.');
-  const stream = new Blob([binary]).stream().pipeThrough(new DecompressionStream('gzip'));
-  return JSON.parse(await new Response(stream).text());
+  const dataBase = `${import.meta.env.BASE_URL}data/`;
+  const [shapeResponse, excelResponse] = await Promise.all([
+    fetch(`${dataBase}Localisation1.zip`),
+    fetch(`${dataBase}inventaire.xlsx`)
+  ]);
+  if (!shapeResponse.ok || !excelResponse.ok) {
+    const missing = [
+      !shapeResponse.ok ? 'Localisation1.zip (Shapefile compressé)' : null,
+      !excelResponse.ok ? 'inventaire.xlsx (classeur Excel)' : null
+    ].filter(Boolean).join(' et ');
+    throw new Error(`Fichier source introuvable : ${missing}. Ajoutez-le dans le dossier public/data du dépôt GitHub, puis rechargez la page.`);
+  }
+
+  const [shapeBuffer, excelBuffer] = await Promise.all([
+    shapeResponse.arrayBuffer(),
+    excelResponse.arrayBuffer()
+  ]);
+
+  const shapeResult = await shp(shapeBuffer);
+  const geojson = Array.isArray(shapeResult)
+    ? shapeResult[0]
+    : (shapeResult?.features ? shapeResult : Object.values(shapeResult || {}).find(v => v?.features));
+  if (!geojson?.features) throw new Error('Le ZIP ne contient pas un Shapefile polygonal lisible (Localisation1).');
+
+  const workbook = XLSX.read(excelBuffer, { type: 'array', cellDates: true });
+  const readSheet = name => {
+    const sheetName = workbook.SheetNames.find(n => normalize(n) === normalize(name));
+    return sheetName ? XLSX.utils.sheet_to_json(workbook.Sheets[sheetName], { defval: null }) : [];
+  };
+  const inventaire = readSheet('Feuil1');
+  const especes = readSheet('Feuil2');
+  if (!inventaire.length || !especes.length) {
+    throw new Error('Le classeur Excel doit contenir les feuilles Feuil1 (inventaire) et Feuil2 (espèces et floraison).');
+  }
+  const parcelCodes = new Set(geojson.features.map(f =>
+    normalize(f.properties?.ID2 ?? f.properties?.code_parcelle)
+  ).filter(Boolean));
+  return {
+    geojson,
+    inventaire,
+    especes,
+    meta: { parcel_code_count: parcelCodes.size }
+  };
 }
 
 function FitBounds({features}) {
