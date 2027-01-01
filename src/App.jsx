@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
+import L from 'leaflet';
 import { MapContainer, TileLayer, GeoJSON, LayersControl, ZoomControl, useMap } from 'react-leaflet';
 import { Activity, CalendarDays, CircleHelp, Filter, Flower2, Layers3, Leaf, Map as MapIcon, MapPin, Menu, RefreshCw, Search, SlidersHorizontal, Trees, X, Download, AlertTriangle } from 'lucide-react';
 
@@ -44,7 +45,7 @@ function FitBounds({features}) {
   const map = useMap();
   useEffect(() => {
     if (features?.length) {
-      const layer = window.L?.geoJSON({type:'FeatureCollection',features});
+      const layer = L.geoJSON({type:'FeatureCollection',features});
       if (layer?.getBounds().isValid()) map.fitBounds(layer.getBounds(), {padding:[30,30],maxZoom:14});
     }
   }, [features,map]);
@@ -88,13 +89,14 @@ function App() {
     if (!dataset?.geojson?.features) return [];
     return dataset.geojson.features.map((feature,index) => {
       const code = feature.properties?.code_parcelle || feature.properties?.ID2 || '';
-      const row = lookup[normalize(code)] || null;
+      const row = lookup.get(normalize(code)) || null;
       const names = splitSpecies(row?.['Type des espèces ' ] ?? row?.['Type des espèces']);
       const keys = [...new Set(names.map(canonicalSpecies).filter(Boolean))];
       const flowering = [...new Set(keys.flatMap(k=>speciesInfo.get(k)?.months || []))].sort((a,b)=>a-b);
       const date = row?.['Date'] || row?.['Date '];
       const y = date ? String(date).slice(0,4) : '';
-      const area = Number(row?.Superficie ?? feature.properties?.superficie);
+      const rawArea = row?.Superficie ?? feature.properties?.superficie;
+      const area = rawArea === null || rawArea === undefined || rawArea === '' ? null : Number(rawArea);
       return {...feature,properties:{...feature.properties,code_parcelle:code,inventory:row,speciesNames:names,speciesKeys:keys,floweringMonths:flowering,year:y,area:Number.isFinite(area)?area:null,_key:code+'-'+index}};
     });
   },[dataset,lookup,speciesInfo]);
@@ -118,7 +120,7 @@ function App() {
   const allCodes = dataset?.meta?.parcel_code_count || 0;
   const inventoryCodes = dataset?.inventaire?.length || 0;
   const unmatched = prepared.filter(f=>!f.properties.inventory).length;
-  const totalArea = [...new Map(filtered.map(f=>[normalize(f.properties.code_parcelle),f])).values()].reduce((s,f)=>s+(f.properties.area || 0),0);
+  // Les surfaces Excel sont vides dans le fichier source : aucune surface calculée n'est affichée.
   const displayedSpecies = new Set(filtered.flatMap(f=>f.properties.speciesKeys)).size;
   const toggle=(list,set,value)=>set(list.includes(value)?list.filter(v=>v!==value):[...list,value]);
   const reset=()=>{setSpecies([]);setMonths([]);setYear('Toutes');setQuery('');setSelected(null);};
