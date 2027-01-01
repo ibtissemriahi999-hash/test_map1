@@ -129,7 +129,7 @@ function App() {
     const speciesText=p.speciesNames.join(', ') || 'Non renseignée';
     const floweringText=p.floweringMonths.map(m=>MONTHS[m-1]).join(', ') || 'Non renseignée';
     const safe = v => String(v ?? 'Non renseigné').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-    layer.bindPopup(`<div class="parcel-popup"><strong>${safe(p.code_parcelle)}</strong><span>Région : ${safe(row['Région '] ?? row.Région)}</span><span>Espèces : ${safe(speciesText)}</span><span>Floraison : ${safe(floweringText)}</span><span>Année de collecte : ${safe(p.year)}</span><span>Surface (Excel) : ${safe(p.area)}</span><span>État des arbres : ${safe(row['Etat des arbres'] ?? row['Etat des arbres '])}</span></div>`);
+    layer.bindPopup(`<div class="parcel-popup"><strong>${safe(p.code_parcelle)}</strong><span>Région : ${safe(row['Région '] ?? row.Région)}</span><span>Espèces : ${safe(speciesText)}</span><span>Floraison : ${safe(floweringText)}</span><span>Année de collecte : ${safe(p.year)}</span><span>Surface source : ${safe(p.area)}</span><span>État des arbres : ${safe(row['Etat des arbres'] ?? row['Etat des arbres '])}</span></div>`);
     layer.on({click:()=>setSelected(p)});
   };
 
