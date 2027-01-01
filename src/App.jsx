@@ -1,60 +1,169 @@
 import { useEffect, useMemo, useState } from 'react';
 import { MapContainer, TileLayer, GeoJSON, LayersControl, ZoomControl, useMap } from 'react-leaflet';
-import { Activity, CalendarDays, CircleHelp, Filter, Flower2, Layers3, Leaf, Map as MapIcon, MapPin, Menu, RefreshCw, Search, SlidersHorizontal, Trees, X, AlertTriangle } from 'lucide-react';
+import { Activity, CalendarDays, CircleHelp, Filter, Flower2, Layers3, Leaf, Map as MapIcon, MapPin, Menu, RefreshCw, Search, SlidersHorizontal, Trees, X, Download, AlertTriangle } from 'lucide-react';
 
-const MONTHS=['Janvier','Février','Mars','Avril','Mai','Juin','Juillet','Août','Septembre','Octobre','Novembre','Décembre'];
-const COLORS=['#2f855a','#4776a8','#c28a35','#8b6bb1','#278b8b','#a65b45','#6d7fbd','#7b8d43'];
-const norm=v=>String(v??'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().replace(/[^a-z0-9]/g,'');
-const splitSpecies=v=>String(v??'').split(/[;,/|]+/).map(x=>x.trim()).filter(Boolean);
-const monthLookup=MONTHS.map((m,i)=>[norm(m),i+1]).concat([['fevrier',2],['fevrier',2],['aout',8]]);
-const parseMonths=v=>{const s=norm(v);return [...new Set(monthLookup.filter(([name])=>name && s.includes(name)).map(([,n])=>n))];};
-function FitBounds({data}){const map=useMap();useEffect(()=>{if(data?.features?.length)map.fitBounds(L.geoJSON(data).getBounds(),{padding:[35,35],maxZoom:15});},[data,map]);return null;}
-import L from 'leaflet';
+const MONTHS = ['Janvier','Février','Mars','Avril','Mai','Juin','Juillet','Août','Septembre','Octobre','Novembre','Décembre'];
+const MONTH_ALIASES = {
+  janvier:1, janvier:1, fevrier:2, fevrier:2, mars:3, avril:4, mai:5, juin:6,
+  juillet:7, aout:8, septembre:9, octobre:10, novembre:11, decembre:12
+};
+const COLORS = ['#2f855a','#4776a8','#c28a35','#8b6bb1','#398b91','#a45d49','#6b8e36','#8064a2'];
+const normalize = value => String(value ?? '').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().replace(/[^a-z0-9]/g,'');
+const monthNumbers = value => {
+  const text = normalize(value);
+  const found = [];
+  for (const [name,num] of Object.entries(MONTH_ALIASES)) if (text.includes(name) && !found.includes(num)) found.push(num);
+  return found;
+};
+const speciesKey = value => {
+  let s = normalize(value).replace(/^eucalyptus/,'').replace(/^e/,'');
+  return s.replace(/(eucalyptus)?/g,'');
+};
+const speciesAliases = {
+  micotheca:'microtheca', microtheca:'microtheca', salmonophloa:'salmonophloia',
+  salmonophloia:'salmonophloia', flocktonia:'flocktoniea', flocktoniea:'flocktoniea',
+  brockwayii:'brokwayi', brokwayi:'brokwayi'
+};
+const canonicalSpecies = value => {
+  const k = speciesKey(value);
+  return speciesAliases[k] || k;
+};
+const splitSpecies = value => String(value ?? '').split(/[\\/;,]+/).map(v=>v.trim()).filter(Boolean);
 
-function App(){
- const [geo,setGeo]=useState(null),[inventory,setInventory]=useState([]),[speciesInfo,setSpeciesInfo]=useState([]);
- const [loading,setLoading]=useState(true),[loadError,setLoadError]=useState('');
- const [species,setSpecies]=useState([]),[months,setMonths]=useState([]),[year,setYear]=useState('Toutes'),[query,setQuery]=useState('');
- const [activeTab,setActiveTab]=useState('carte'),[showFilters,setShowFilters]=useState(true),[selected,setSelected]=useState(null);
- useEffect(()=>{let alive=true;Promise.all([
-  fetch(import.meta.env.BASE_URL+'data/parcelles.geojson').then(r=>{if(!r.ok)throw Error('parcelles.geojson absent');return r.json()}),
-  fetch(import.meta.env.BASE_URL+'data/inventaire.json').then(r=>{if(!r.ok)throw Error('inventaire.json absent');return r.json()}),
-  fetch(import.meta.env.BASE_URL+'data/especes.json').then(r=>{if(!r.ok)throw Error('especes.json absent');return r.json()})
- ]).then(([g,i,s])=>{if(!alive)return;setGeo(g);setInventory(Array.isArray(i)?i:[]);setSpeciesInfo(Array.isArray(s)?s:[]);setLoadError('')})
- .catch(e=>{if(alive)setLoadError('Les fichiers de données réels ne sont pas encore présents dans public/data. '+e.message)})
- .finally(()=>{if(alive)setLoading(false)});return()=>{alive=false}},[]);
- const invByCode=useMemo(()=>{const m=new Map();inventory.forEach(r=>{const k=norm(r.code_parcelle??r['ID parcelle']);if(k)m.set(k,r)});return m},[inventory]);
- const floweringBySpecies=useMemo(()=>{const m=new Map();speciesInfo.forEach(r=>{const k=norm(r.Nom);if(k)m.set(k,parseMonths(r['Période de floraison']??r['Période de floraison ']))});return m},[speciesInfo]);
- const enriched=useMemo(()=>{if(!geo?.features)return [];return geo.features.map((f,index)=>{const p=f.properties||{};const code=p.code_parcelle??p.ID2??'';const record=invByCode.get(norm(code))||{};const rawSpecies=splitSpecies(record['Type des espèces']??record['Type des espèces ']);const dominant=record['Espèce dominante']??record['Espèce dominante ']??'';const allSpecies=[...new Set([...rawSpecies,...(dominant?[String(dominant)]:[])])];const flowering=[...new Set(allSpecies.flatMap(sp=>{const key=norm(sp);const direct=floweringBySpecies.get(key);if(direct)return direct;const short=key.replace(/^e/,'');for(const [k,v] of floweringBySpecies)if(k.replace(/^e/,'')===short||k.endsWith(short)||short.endsWith(k))return v;return []}))];const date=record.Date??record['Date '];const y=date?String(date).slice(0,4):'';return {...f,id:index,code:String(code),record,species:allSpecies,flowering,year:y,area:Number(record.Superficie??p.superficie??0)||0};})},[geo,invByCode,floweringBySpecies]);
- const speciesList=useMemo(()=>[...new Set(enriched.flatMap(p=>p.species))].sort((a,b)=>a.localeCompare(b,'fr')),[enriched]);
- const years=useMemo(()=>[...new Set(enriched.map(p=>p.year).filter(Boolean))].sort((a,b)=>b.localeCompare(a)),[enriched]);
- const filtered=useMemo(()=>enriched.filter(p=>(!species.length||species.some(s=>p.species.includes(s)))&&(!months.length||months.some(m=>p.flowering.includes(Number(m))))&&(year==='Toutes'||p.year===year)&&(!query||p.code.toLowerCase().includes(query.toLowerCase()))),[enriched,species,months,year,query]);
- const geoFiltered=useMemo(()=>({type:'FeatureCollection',features:filtered.map(p=>({...p,properties:{...p.record,code_parcelle:p.code,especes:p.species.join(', ')||'Non renseigné',mois_floraison:p.flowering.map(m=>MONTHS[m-1]).join(', ')||'Non renseigné',annee_collecte:p.year||'Non renseignée',superficie:p.area}}))}),[filtered]);
- const toggle=(list,set,value)=>set(list.includes(value)?list.filter(v=>v!==value):[...list,value]);
- const reset=()=>{setSpecies([]);setMonths([]);setYear('Toutes');setQuery('');setSelected(null)};
- const totalArea=filtered.reduce((s,p)=>s+p.area,0);
- const colorFor=s=>COLORS[Math.max(0,speciesList.indexOf(s))%COLORS.length];
- const onEachFeature=(feature,layer)=>{const p=feature.properties||{};const esc=v=>String(v??'—').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));layer.bindPopup('<div class="parcel-popup"><strong>'+esc(p.code_parcelle)+'</strong><span>Espèces : '+esc(p.especes)+'</span><span>Floraison : '+esc(p.mois_floraison)+'</span><span>Collecte : '+esc(p.annee_collecte)+'</span><span>Superficie : '+esc(p.superficie)+'</span><span>Région : '+esc(p['Région']??p['Région '])+'</span></div>');layer.on({click:()=>setSelected(p)})};
- const unmatched=useMemo(()=>{const codes=new Set(enriched.map(p=>norm(p.code)));return inventory.filter(r=>!codes.has(norm(r.code_parcelle??r['ID parcelle']))).length},[enriched,inventory]);
- return <div className="app-shell">
-  <header className="topbar"><div className="brand"><div className="brand-mark"><Trees size={23}/></div><div><strong>Forest<span>Map</span></strong><small>OBSERVATOIRE DES PARCELLES FORESTIÈRES</small></div></div><nav className="topnav"><button className={activeTab==='carte'?'nav-item active':'nav-item'} onClick={()=>setActiveTab('carte')}><MapIcon size={16}/> Carte</button><button className={activeTab==='statistiques'?'nav-item active':'nav-item'} onClick={()=>setActiveTab('statistiques')}><Activity size={16}/> Statistiques</button></nav><div className="top-actions"><span className="demo-tag"><span/> DONNÉES DU PROJET</span><button className="icon-btn" title="Aide"><CircleHelp size={18}/></button><div className="avatar">F</div></div></header>
-  <main className="workspace"><aside className={showFilters?'sidebar':'sidebar collapsed'}><div className="sidebar-heading"><div><span className="eyebrow">EXPLORATION</span><h1>Parcelles forestières</h1><p>Explorez les parcelles, les espèces et leurs périodes de floraison.</p></div><button className="icon-btn mobile-close" onClick={()=>setShowFilters(false)}><X size={18}/></button></div>
-   <div className="searchbox"><Search size={17}/><input value={query} onChange={e=>setQuery(e.target.value)} placeholder="Rechercher un code parcelle…"/></div><div className="filter-title"><SlidersHorizontal size={16}/><strong>Filtres cartographiques</strong><button onClick={reset} className="reset-link">Réinitialiser</button></div>
-   <section className="filter-section"><label>ESPÈCE / TYPE D’ARBRE</label><div className="choice-list">{speciesList.map(s=><label className="choice" key={s}><input type="checkbox" checked={species.includes(s)} onChange={()=>toggle(species,setSpecies,s)}/><span className="color-dot" style={{background:colorFor(s)}}/><span>{s}</span><small>{enriched.filter(p=>p.species.includes(s)).length}</small></label>)}</div>{!speciesList.length&&<p className="hint">Aucune espèce chargée.</p>}</section>
-   <section className="filter-section"><label>MOIS DE FLORAISON</label><div className="month-grid">{MONTHS.map((m,i)=><button key={m} className={months.includes(String(i+1))?'month selected':'month'} onClick={()=>toggle(months,setMonths,String(i+1))}>{m.slice(0,3)}</button>)}</div><p className="hint">Sélectionnez un ou plusieurs mois.</p></section>
-   <section className="filter-section"><label><CalendarDays size={13}/> ANNÉE DE COLLECTE</label><select className="year-select" value={year} onChange={e=>setYear(e.target.value)}><option>Toutes</option>{years.map(y=><option key={y}>{y}</option>)}</select></section>
-   <div className="filter-summary"><div className="summary-icon"><Filter size={17}/></div><div><strong>{filtered.length} entité{filtered.length>1?'s':''} cartographique{filtered.length>1?'s':''}</strong><small>sur {enriched.length} géométries chargées</small></div></div><div className="sidebar-bottom"><span className="status-dot"/>{loading?'Chargement…':loadError?'Données indisponibles':'Données chargées'}<span className="version">v1.0</span></div>
-  </aside>
-  <section className="main-panel">{activeTab==='carte'?<><div className="map-toolbar"><div className="map-title"><button className="icon-btn filter-toggle" onClick={()=>setShowFilters(!showFilters)}><Menu size={18}/></button><div><h2>Carte interactive</h2><p><MapPin size={13}/> Parcelles forestières · Tunisie <span className="live-dot"/></p></div></div><div className="map-tools"><span className="result-count">{filtered.length} résultats</span><button className="tool-btn" onClick={reset}><RefreshCw size={15}/> Effacer</button></div></div>
-   <div className="map-wrap"><MapContainer center={[33.90,10.07]} zoom={11} zoomControl={false} className="forest-map"><LayersControl position="topright"><LayersControl.BaseLayer checked name="Plan OpenStreetMap"><TileLayer attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>' url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png"/></LayersControl.BaseLayer><LayersControl.BaseLayer name="Relief"><TileLayer attribution='&copy; OpenStreetMap contributors' url="https://{s}.tile.opentopomap.org/{z}/{x}/{y}.png"/></LayersControl.BaseLayer></LayersControl><ZoomControl position="bottomright"/>{geoFiltered.features.length>0&&<><GeoJSON key={geoFiltered.features.map(f=>f.properties.code_parcelle).join('|')+species.join('|')+months.join('|')} data={geoFiltered} style={f=>({color:'#28613d',weight:1.5,fillColor:'#4d9661',fillOpacity:.35})} onEachFeature={onEachFeature}/><FitBounds data={geoFiltered}/></>}</MapContainer>
-    <div className="map-legend"><strong><Layers3 size={14}/> LÉGENDE</strong><span><i style={{background:'#4d9661'}}/>Parcelles forestières</span></div>
-    {loadError&&<div className="empty-map data-warning"><AlertTriangle size={18}/><strong>Données à installer</strong><span>{loadError}</span><small>Les polygones fictifs ont été supprimés : aucune géométrie inventée n’est affichée.</small></div>}
-    {!loading&&!loadError&&geoFiltered.features.length===0&&<div className="empty-map">Aucune parcelle ne correspond à ces filtres.</div>}
-    <div className="map-attribution-note">Source géographique : Shapefile fourni · EPSG:4326</div></div>
-   <div className="bottom-strip"><div><span className="strip-icon"><Trees size={16}/></span><div><small>GÉOMÉTRIES AFFICHÉES</small><strong>{filtered.length}</strong></div></div><div><span className="strip-icon"><Leaf size={16}/></span><div><small>ESPÈCES</small><strong>{new Set(filtered.flatMap(p=>p.species)).size}</strong></div></div><div><span className="strip-icon"><Flower2 size={16}/></span><div><small>SURFACE CUMULÉE</small><strong>{totalArea.toFixed(2)}</strong></div></div><div className="strip-note">Surface selon les valeurs disponibles dans les sources.</div></div>
-  </>:<div className="stats-page"><div className="stats-heading"><span className="eyebrow">VUE D’ENSEMBLE</span><h2>Tableau de bord</h2><p>Indicateurs calculés sur les données actuellement filtrées.</p></div><div className="stat-cards"><article><Trees/><small>GÉOMÉTRIES</small><strong>{filtered.length}</strong></article><article><Leaf/><small>ESPÈCES</small><strong>{new Set(filtered.flatMap(p=>p.species)).size}</strong></article><article><Flower2/><small>SURFACE CUMULÉE</small><strong>{totalArea.toFixed(2)}</strong></article><article><CalendarDays/><small>ANNÉES DE COLLECTE</small><strong>{new Set(filtered.map(p=>p.year).filter(Boolean)).size}</strong></article></div><div className="stats-columns"><section className="chart-card"><h3>Géométries par espèce</h3>{speciesList.map(s=>{const n=filtered.filter(p=>p.species.includes(s)).length;return <div className="bar-row" key={s}><span>{s}</span><div><i style={{width:(filtered.length?n/filtered.length*100:0)+'%',background:colorFor(s)}}/></div><b>{n}</b></div>})}</section><section className="chart-card"><h3>Géométries par année</h3>{years.map(y=>{const n=filtered.filter(p=>p.year===y).length;return <div className="bar-row" key={y}><span>{y}</span><div><i style={{width:(filtered.length?n/filtered.length*100:0)+'%',background:'#397653'}}/></div><b>{n}</b></div>})}</section></div><p className="hint">Codes Excel non retrouvés dans les codes du Shapefile : {unmatched}. Les géométries multiples d’un même code sont conservées.</p></div>}</section></main>
-  {selected&&<div className="detail-toast"><button onClick={()=>setSelected(null)}><X size={16}/></button><strong>{selected.code_parcelle}</strong><span>{selected.especes}</span><small>Floraison : {selected.mois_floraison}</small><small>Collecte : {selected.annee_collecte}</small></div>}
-  <footer className="footer"><span>ForestMap · Plateforme de consultation forestière</span><span>Données fournies · jointure par code parcelle</span></footer>
- </div>;
+async function loadData() {
+  const response = await fetch(`${import.meta.env.BASE_URL}data/forest-data.json.gz.b64`);
+  if (!response.ok) throw new Error(`Impossible de charger les données (HTTP ${response.status}).`);
+  const encoded = (await response.text()).trim();
+  const binary = Uint8Array.from(atob(encoded), c=>c.charCodeAt(0));
+  if (!('DecompressionStream' in window)) throw new Error('Ce navigateur ne prend pas en charge la décompression des données.');
+  const stream = new Blob([binary]).stream().pipeThrough(new DecompressionStream('gzip'));
+  return JSON.parse(await new Response(stream).text());
+}
+
+function FitBounds({features}) {
+  const map = useMap();
+  useEffect(() => {
+    if (features?.length) {
+      const layer = window.L?.geoJSON({type:'FeatureCollection',features});
+      if (layer?.getBounds().isValid()) map.fitBounds(layer.getBounds(), {padding:[30,30],maxZoom:14});
+    }
+  }, [features,map]);
+  return null;
+}
+
+function App() {
+  const [dataset,setDataset] = useState(null);
+  const [loadError,setLoadError] = useState('');
+  const [species,setSpecies] = useState([]);
+  const [months,setMonths] = useState([]);
+  const [year,setYear] = useState('Toutes');
+  const [query,setQuery] = useState('');
+  const [activeTab,setActiveTab] = useState('carte');
+  const [showFilters,setShowFilters] = useState(true);
+  const [selected,setSelected] = useState(null);
+
+  useEffect(() => { loadData().then(setDataset).catch(e=>setLoadError(e.message)); }, []);
+
+  const lookup = useMemo(() => {
+    if (!dataset) return {};
+    const map = new Map();
+    for (const row of dataset.inventaire || []) {
+      const key = normalize(row.code_parcelle || row['ID parcelle']);
+      if (key) map.set(key,row);
+    }
+    return map;
+  },[dataset]);
+
+  const speciesInfo = useMemo(() => {
+    const map = new Map();
+    for (const row of dataset?.especes || []) {
+      const name = String(row.Nom || '').trim();
+      const key = canonicalSpecies(name);
+      if (key) map.set(key,{name,months:monthNumbers(row['Période de floraison']),period:row['Période de floraison'] || 'Non renseignée',pollen:row.Pollen,nectar:row['Nectar ' ] ?? row.Nectar});
+    }
+    return map;
+  },[dataset]);
+
+  const prepared = useMemo(() => {
+    if (!dataset?.geojson?.features) return [];
+    return dataset.geojson.features.map((feature,index) => {
+      const code = feature.properties?.code_parcelle || feature.properties?.ID2 || '';
+      const row = lookup[normalize(code)] || null;
+      const names = splitSpecies(row?.['Type des espèces ' ] ?? row?.['Type des espèces']);
+      const keys = [...new Set(names.map(canonicalSpecies).filter(Boolean))];
+      const flowering = [...new Set(keys.flatMap(k=>speciesInfo.get(k)?.months || []))].sort((a,b)=>a-b);
+      const date = row?.['Date'] || row?.['Date '];
+      const y = date ? String(date).slice(0,4) : '';
+      const area = Number(row?.Superficie ?? feature.properties?.superficie);
+      return {...feature,properties:{...feature.properties,code_parcelle:code,inventory:row,speciesNames:names,speciesKeys:keys,floweringMonths:flowering,year:y,area:Number.isFinite(area)?area:null,_key:code+'-'+index}};
+    });
+  },[dataset,lookup,speciesInfo]);
+
+  const speciesList = useMemo(() => {
+    const keys = new Set(prepared.flatMap(f=>f.properties.speciesKeys));
+    return [...keys].map(k=>({key:k,label:speciesInfo.get(k)?.name || k})).sort((a,b)=>a.label.localeCompare(b.label,'fr'));
+  },[prepared,speciesInfo]);
+  const years = useMemo(()=>[...new Set(prepared.map(f=>f.properties.year).filter(Boolean))].sort((a,b)=>b.localeCompare(a)),[prepared]);
+
+  const filtered = useMemo(()=>prepared.filter(f=>{
+    const p=f.properties;
+    const speciesOK=!species.length || species.some(s=>p.speciesKeys.includes(s));
+    const monthsOK=!months.length || months.some(m=>p.speciesKeys.some(k=>(speciesInfo.get(k)?.months || []).includes(Number(m))));
+    const yearOK=year==='Toutes' || p.year===year;
+    const queryOK=!query || normalize(p.code_parcelle).includes(normalize(query)) || normalize(p.inventory?.['Région '] ?? p.inventory?.Région).includes(normalize(query));
+    return speciesOK && monthsOK && yearOK && queryOK;
+  }),[prepared,species,months,year,query,speciesInfo]);
+
+  const matchedCodes = useMemo(()=>new Set(prepared.filter(f=>f.properties.inventory).map(f=>normalize(f.properties.code_parcelle))).size,[prepared]);
+  const allCodes = dataset?.meta?.parcel_code_count || 0;
+  const inventoryCodes = dataset?.inventaire?.length || 0;
+  const unmatched = prepared.filter(f=>!f.properties.inventory).length;
+  const totalArea = [...new Map(filtered.map(f=>[normalize(f.properties.code_parcelle),f])).values()].reduce((s,f)=>s+(f.properties.area || 0),0);
+  const displayedSpecies = new Set(filtered.flatMap(f=>f.properties.speciesKeys)).size;
+  const toggle=(list,set,value)=>set(list.includes(value)?list.filter(v=>v!==value):[...list,value]);
+  const reset=()=>{setSpecies([]);setMonths([]);setYear('Toutes');setQuery('');setSelected(null);};
+  const onEachFeature=(feature,layer)=>{
+    const p=feature.properties, row=p.inventory || {};
+    const speciesText=p.speciesNames.join(', ') || 'Non renseignée';
+    const floweringText=p.floweringMonths.map(m=>MONTHS[m-1]).join(', ') || 'Non renseignée';
+    const safe = v => String(v ?? 'Non renseigné').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+    layer.bindPopup(`<div class="parcel-popup"><strong>${safe(p.code_parcelle)}</strong><span>Région : ${safe(row['Région '] ?? row.Région)}</span><span>Espèces : ${safe(speciesText)}</span><span>Floraison : ${safe(floweringText)}</span><span>Année de collecte : ${safe(p.year)}</span><span>Surface (Excel) : ${safe(p.area)}</span><span>État des arbres : ${safe(row['Etat des arbres'] ?? row['Etat des arbres '])}</span></div>`);
+    layer.on({click:()=>setSelected(p)});
+  };
+
+  if (loadError) return <div className="load-screen"><AlertTriangle/><h2>Erreur de chargement des données</h2><p>{loadError}</p><button onClick={()=>location.reload()}>Réessayer</button></div>;
+  if (!dataset) return <div className="load-screen"><Trees/><h2>ForestMap</h2><p>Chargement des parcelles forestières et des données de floraison…</p></div>;
+
+  return <div className="app-shell">
+    <header className="topbar">
+      <div className="brand"><div className="brand-mark"><Trees size={23}/></div><div><strong>Forest<span>Map</span></strong><small>OBSERVATOIRE DES PARCELLES FORESTIÈRES</small></div></div>
+      <nav className="topnav"><button className={activeTab==='carte'?'nav-item active':'nav-item'} onClick={()=>setActiveTab('carte')}><MapIcon size={16}/> Carte</button><button className={activeTab==='statistiques'?'nav-item active':'nav-item'} onClick={()=>setActiveTab('statistiques')}><Activity size={16}/> Statistiques</button></nav>
+      <div className="top-actions"><span className="demo-tag"><span/> DONNÉES RÉELLES · SOURCE EXCEL + SHAPEFILE</span><button className="icon-btn" title="Aide"><CircleHelp size={18}/></button><div className="avatar">F</div></div>
+    </header>
+    <main className="workspace">
+      <aside className={showFilters?'sidebar':'sidebar collapsed'}>
+        <div className="sidebar-heading"><div><span className="eyebrow">EXPLORATION</span><h1>Parcelles forestières</h1><p>Explorez les parcelles, les espèces et les périodes de floraison.</p></div><button className="icon-btn mobile-close" onClick={()=>setShowFilters(false)}><X size={18}/></button></div>
+        <div className="searchbox"><Search size={17}/><input value={query} onChange={e=>setQuery(e.target.value)} placeholder="Code parcelle ou région…"/></div>
+        <div className="filter-title"><SlidersHorizontal size={16}/><strong>Filtres cartographiques</strong><button onClick={reset} className="reset-link">Réinitialiser</button></div>
+        <section className="filter-section"><label>ESPÈCE / TYPE D’ARBRE</label><div className="choice-list">{speciesList.map((s,i)=><label className="choice" key={s.key}><input type="checkbox" checked={species.includes(s.key)} onChange={()=>toggle(species,setSpecies,s.key)}/><span className="color-dot" style={{background:COLORS[i%COLORS.length]}}/><span>{s.label}</span><small>{prepared.filter(f=>f.properties.speciesKeys.includes(s.key)).length}</small></label>)}</div></section>
+        <section className="filter-section"><label>MOIS DE FLORAISON</label><div className="month-grid">{MONTHS.map((m,i)=><button key={m} className={months.includes(String(i+1))?'month selected':'month'} onClick={()=>toggle(months,setMonths,String(i+1))}>{m.slice(0,3)}</button>)}</div><p className="hint">Les parcelles sont retenues si au moins une espèce fleurit pendant un mois choisi.</p></section>
+        <section className="filter-section"><label><CalendarDays size={13}/> ANNÉE DE COLLECTE</label><select className="year-select" value={year} onChange={e=>setYear(e.target.value)}><option>Toutes</option>{years.map(y=><option key={y}>{y}</option>)}</select></section>
+        <div className="filter-summary"><div className="summary-icon"><Filter size={17}/></div><div><strong>{filtered.length} polygone{filtered.length>1?'s':''} affiché{filtered.length>1?'s':''}</strong><small>{new Set(filtered.map(f=>normalize(f.properties.code_parcelle))).size} codes parcelles</small></div></div>
+        <div className="sidebar-bottom"><span className="status-dot"/> Données importées · EPSG:4326 <span className="version">v1.0</span></div>
+      </aside>
+      <section className="main-panel">
+        {activeTab==='carte'?<><div className="map-toolbar"><div className="map-title"><button className="icon-btn filter-toggle" onClick={()=>setShowFilters(!showFilters)}><Menu size={18}/></button><div><h2>Carte interactive</h2><p><MapPin size={13}/> Localisation issue du Shapefile <span className="live-dot"/></p></div></div><div className="map-tools"><span className="result-count">{filtered.length} polygones</span><button className="tool-btn" onClick={reset}><RefreshCw size={15}/> Effacer</button></div></div>
+          <div className="map-wrap"><MapContainer center={[33.9,10.1]} zoom={10} zoomControl={false} className="forest-map"><LayersControl position="topright"><LayersControl.BaseLayer checked name="Plan OpenStreetMap"><TileLayer attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>' url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png"/></LayersControl.BaseLayer><LayersControl.BaseLayer name="Relief"><TileLayer attribution='&copy; OpenStreetMap contributors' url="https://{s}.tile.opentopomap.org/{z}/{x}/{y}.png"/></LayersControl.BaseLayer></LayersControl><ZoomControl position="bottomright"/>{filtered.length>0&&<><GeoJSON key={filtered.map(f=>f.properties._key).join('|')} data={{type:'FeatureCollection',features:filtered}} style={f=>({color:COLORS[Math.max(0,speciesList.findIndex(s=>s.key===f.properties.speciesKeys[0]))%COLORS.length],weight:1.7,fillColor:COLORS[Math.max(0,speciesList.findIndex(s=>s.key===f.properties.speciesKeys[0]))%COLORS.length],fillOpacity:.4})} onEachFeature={onEachFeature}/><FitBounds features={filtered}/></>}</MapContainer>
+            <div className="map-legend"><strong><Layers3 size={14}/> LÉGENDE · ESPÈCES</strong>{speciesList.slice(0,8).map((s,i)=><span key={s.key}><i style={{background:COLORS[i%COLORS.length]}}/>{s.label}</span>)}{speciesList.length>8&&<small>+ {speciesList.length-8} autres espèces</small>}</div>
+            {filtered.length===0&&<div className="empty-map">Aucune parcelle ne correspond à ces filtres.</div>}
+            <div className="map-attribution-note">Géométries source : Localisation1.shp</div>
+          </div>
+          <div className="bottom-strip"><div><span className="strip-icon"><Trees size={16}/></span><div><small>POLYGONES</small><strong>{filtered.length}</strong></div></div><div><span className="strip-icon"><Leaf size={16}/></span><div><small>ESPÈCES</small><strong>{displayedSpecies}</strong></div></div><div><span className="strip-icon"><Flower2 size={16}/></span><div><small>SURFACE CUMULÉE</small><strong>{totalArea.toFixed(2)} ha</strong></div></div><div className="strip-note">Indicateurs recalculés selon les filtres.</div></div>
+        </>:<div className="stats-page"><div className="stats-heading"><span className="eyebrow">VUE D’ENSEMBLE</span><h2>Tableau de bord</h2><p>Statistiques calculées sur les données chargées.</p></div><div className="stat-cards"><article><Trees/><small>POLYGONES</small><strong>{prepared.length}</strong></article><article><Leaf/><small>ESPÈCES</small><strong>{speciesList.length}</strong></article><article><Flower2/><small>CODES PARCELLES</small><strong>{allCodes}</strong></article><article><CalendarDays/><small>ANNÉES</small><strong>{years.length}</strong></article></div><div className="stats-columns"><section className="chart-card"><h3>Polygones par espèce</h3>{speciesList.map((s,i)=>{const n=filtered.filter(f=>f.properties.speciesKeys.includes(s.key)).length;return <div className="bar-row" key={s.key}><span>{s.label}</span><div><i style={{width:(filtered.length?n/filtered.length*100:0)+'%',background:COLORS[i%COLORS.length]}}/></div><b>{n}</b></div>})}</section><section className="chart-card"><h3>Polygones par année</h3>{years.map(y=>{const n=filtered.filter(f=>f.properties.year===y).length;return <div className="bar-row" key={y}><span>{y}</span><div><i style={{width:(filtered.length?n/filtered.length*100:0)+'%',background:'#397653'}}/></div><b>{n}</b></div>})}</section></div><div className="data-quality"><h3><AlertTriangle size={16}/> Contrôle de cohérence des données</h3><p>{prepared.length} géométries · {allCodes} codes distincts dans le Shapefile · {inventoryCodes} lignes dans Feuil1 · {matchedCodes} codes reliés · {unmatched} géométries sans correspondance exacte après normalisation.</p><p>Les 5 codes présents dans Excel mais absents du Shapefile et le code présent uniquement dans le Shapefile sont signalés dans la documentation du dépôt. Les géométries multiples d’un même code sont conservées.</p></div></div>}
+      </section>
+    </main>
+    {selected&&<div className="detail-toast"><button onClick={()=>setSelected(null)}><X size={16}/></button><strong>{selected.code_parcelle}</strong><span>{selected.speciesNames.join(', ') || 'Espèces non renseignées'}</span><small>Floraison : {selected.floweringMonths.map(m=>MONTHS[m-1]).join(', ') || 'Non renseignée'}</small></div>}
+    <footer className="footer"><span>ForestMap · Plateforme de consultation forestière</span><span>Source : Shapefile + classeurs Excel fournis</span></footer>
+  </div>;
 }
 export default App;
