@@ -7,16 +7,34 @@ import { Activity, CalendarDays, CircleHelp, Filter, Flower2, Layers3, Leaf, Map
 
 const MONTHS = ['Janvier','Février','Mars','Avril','Mai','Juin','Juillet','Août','Septembre','Octobre','Novembre','Décembre'];
 const MONTH_ALIASES = {
-  janvier:1, janvier:1, fevrier:2, fevrier:2, mars:3, avril:4, mai:5, juin:6,
-  juillet:7, aout:8, septembre:9, octobre:10, novembre:11, decembre:12
+  janvier:1, janv:1, fevrier:2, fevr:2, fev:2, mars:3, avril:4, avr:4,
+  mai:5, juin:6, juillet:7, juil:7, aout:8, aou:8, septembre:9, sept:9,
+  octobre:10, oct:10, novembre:11, nov:11, decembre:12, dec:12
 };
 const COLORS = ['#2f855a','#4776a8','#c28a35','#8b6bb1','#398b91','#a45d49','#6b8e36','#8064a2'];
 const normalize = value => String(value ?? '').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().replace(/[^a-z0-9]/g,'');
 const monthNumbers = value => {
+  if (value === null || value === undefined || value === '') return [];
   const text = normalize(value);
   const found = [];
-  for (const [name,num] of Object.entries(MONTH_ALIASES)) if (text.includes(name) && !found.includes(num)) found.push(num);
-  return found;
+  for (const [name,num] of Object.entries(MONTH_ALIASES)) {
+    if (text.includes(name) && !found.includes(num)) found.push(num);
+  }
+  // Accepte aussi les mois saisis sous forme numérique (1 à 12).
+  const raw = String(value);
+  for (const match of raw.matchAll(/(?:^|[^0-9])(1[0-2]|[1-9])(?:$|[^0-9])/g)) {
+    const num = Number(match[1]);
+    if (!found.includes(num)) found.push(num);
+  }
+  return found.sort((a,b)=>a-b);
+};
+const findColumn = (row, tests) => {
+  const keys = Object.keys(row || {});
+  for (const test of tests) {
+    const key = keys.find(k => test(normalize(k)));
+    if (key !== undefined) return row[key];
+  }
+  return null;
 };
 const speciesKey = value => {
   let s = normalize(value).replace(/^eucalyptus/,'').replace(/^e/,'');
@@ -116,9 +134,19 @@ function App() {
   const speciesInfo = useMemo(() => {
     const map = new Map();
     for (const row of dataset?.especes || []) {
-      const name = String(row.Nom || '').trim();
+      // Les intitulés peuvent varier selon les espaces, accents et formulations du classeur.
+      const nameValue = findColumn(row, [
+        k => k === 'nom' || k === 'espece' || k === 'nomespece' || k === 'nomspecies',
+        k => (k.includes('nom') || k.includes('espece') || k.includes('species')) && !k.includes('nombre')
+      ]);
+      const periodValue = findColumn(row, [
+        k => k.includes('periode') && k.includes('floraison'),
+        k => k.includes('mois') && k.includes('floraison'),
+        k => k.includes('floraison')
+      ]);
+      const name = String(nameValue ?? '').trim();
       const key = canonicalSpecies(name);
-      if (key) map.set(key,{name,months:monthNumbers(row['Période de floraison']),period:row['Période de floraison'] || 'Non renseignée',pollen:row.Pollen,nectar:row['Nectar ' ] ?? row.Nectar});
+      if (key) map.set(key,{name,months:monthNumbers(periodValue),period:periodValue || 'Non renseignée',pollen:findColumn(row,[k=>k==='pollen']),nectar:findColumn(row,[k=>k==='nectar'])});
     }
     return map;
   },[dataset]);
